@@ -1,0 +1,43 @@
+name: Verify
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+jobs:
+  verify-api:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install ruff and lint API
+        run: |
+          pip install --no-cache-dir ruff
+          ruff check services/api
+
+      - name: Prepare environment and validate docker compose
+        run: |
+          cp .env.example .env
+          docker compose config -q
+
+      - name: Start Postgres and API
+        run: docker compose up -d --build --wait postgres api
+
+      - name: Run integration tests
+        run: |
+          docker compose exec -T \
+            -e TEST_ENV=docker \
+            -e TEST_DATABASE_URL=postgresql://ops:ops_dev_password@postgres:5432/ops_agent \
+            -e TEST_API_BASE_URL=http://localhost:8000 \
+            api pytest tests/test_webhook_idempotency.py -v
+
+      - name: Tear down containers
+        if: always()
+        run: docker compose down -v
