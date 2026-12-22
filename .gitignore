@@ -1,0 +1,25 @@
+# Environment & secrets
+.env
+.env.*
+!.env.example
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.ruff_cache/
+.venv/
+venv/
+
+# Node / UI
+node_modules/
+dist/
+
+# Local tooling / IDE
+.spannercg/
+spannercg.json
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
