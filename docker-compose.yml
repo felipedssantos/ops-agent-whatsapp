@@ -1,0 +1,89 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: ops_agent
+      POSTGRES_USER: ops
+      POSTGRES_PASSWORD: ops_dev_password
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./services/api/app/db/migrations:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: [ "CMD-SHELL", "pg_isready -U ops -d ops_agent" ]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  api:
+    build:
+      context: ./services/api
+      dockerfile: Dockerfile
+    env_file:
+      - .env
+    environment:
+      DATABASE_URL: postgresql://ops:ops_dev_password@postgres:5432/ops_agent
+      CHANNEL_ADAPTER: mock_whatsapp
+    ports:
+      - "8000:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: [ "CMD-SHELL", "curl -sf http://localhost:8000/health || exit 1" ]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  worker:
+    build:
+      context: ./services/worker
+      dockerfile: Dockerfile
+    profiles: [ "future" ]
+    env_file:
+      - .env
+    environment:
+      DATABASE_URL: postgresql://ops:ops_dev_password@postgres:5432/ops_agent
+      LLM_PROVIDER: ${LLM_PROVIDER:-fake}
+      LLM_FAIL_RATE: ${LLM_FAIL_RATE:-0.0}
+      API_BASE_URL: http://api:8000
+    depends_on:
+      postgres:
+        condition: service_healthy
+      api:
+        condition: service_healthy
+    restart: unless-stopped
+
+  simulator-ui:
+    build:
+      context: ./services/simulator-ui
+      dockerfile: Dockerfile
+    profiles: [ "future" ]
+    environment:
+      VITE_API_URL: http://localhost:8000
+    ports:
+      - "5173:5173"
+    depends_on:
+      api:
+        condition: service_healthy
+
+  eval-runner:
+    build:
+      context: ./services/worker
+      dockerfile: Dockerfile
+    profiles: [ "evals" ]
+    env_file:
+      - .env
+    environment:
+      DATABASE_URL: postgresql://ops:ops_dev_password@postgres:5432/ops_agent
+      LLM_PROVIDER: ${LLM_PROVIDER:-fake}
+    volumes:
+      - ./evals:/app/evals
+    command: [ "python", "-m", "worker.eval_runner", "--dataset", "/app/evals/dataset.jsonl", "--out", "/app/evals/latest-report.md" ]
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+volumes:
+  pgdata:
