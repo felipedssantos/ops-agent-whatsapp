@@ -6,7 +6,7 @@ on:
     branches: [main]
 
 jobs:
-  verify-api:
+  verify:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -17,26 +17,55 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Install ruff and lint API
+      - name: Install ruff and lint repository
         run: |
           pip install --no-cache-dir ruff
-          ruff check services/api
+          ruff check .
 
       - name: Prepare environment and validate docker compose
         run: |
           cp .env.example .env
           docker compose config -q
 
-      - name: Start Postgres and API
+      - name: Start Postgres 16 (migrations 001 -> 002 -> 003) and API
         run: docker compose up -d --build --wait postgres api
 
-      - name: Run integration tests
+      - name: Verify schema migrations applied
+        run: |
+          docker compose exec -T postgres psql -U ops -d ops_agent -v ON_ERROR_STOP=1 -c "
+            SELECT table_name FROM information_schema.tables
+            WHERE table_schema = 'public'
+            ORDER BY table_name;
+            SELECT column_name FROM information_schema.columns
+            WHERE table_name = 'inbound_events' AND column_name IN ('locked_by', 'locked_at')
+            ORDER BY column_name;
+          "
+
+      - name: Run API integration tests
         run: |
           docker compose exec -T \
             -e TEST_ENV=docker \
             -e TEST_DATABASE_URL=postgresql://ops:ops_dev_password@postgres:5432/ops_agent \
             -e TEST_API_BASE_URL=http://localhost:8000 \
             api pytest tests/test_webhook_idempotency.py -v
+
+      - name: Build and run worker tests
+        run: |
+          docker compose --profile future build worker
+          docker compose --profile future run --rm --no-deps \
+            -e TEST_ENV=docker \
+            -e TEST_DATABASE_URL=postgresql://ops:ops_dev_password@postgres:5432/ops_agent \
+            -e TEST_API_BASE_URL=http://api:8000 \
+            worker pytest tests/ -v
+
+      - name: Run offline eval gate (LLM_PROVIDER=fake)
+        run: |
+          docker compose --profile evals build eval-runner
+          docker compose --profile evals run --rm eval-runner \
+            python -m worker.eval_runner \
+            --dataset /app/evals/dataset.jsonl \
+            --provider fake \
+            --out /tmp/eval-report.md
 
       - name: Tear down containers
         if: always()
