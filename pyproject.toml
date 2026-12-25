@@ -1,0 +1,5 @@
+[tool.ruff.lint.isort]
+known-first-party = ["app", "worker"]
+
+[tool.pytest.ini_options]
+asyncio_default_fixture_loop_scope = "function"

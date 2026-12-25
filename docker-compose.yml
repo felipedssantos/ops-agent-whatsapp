@@ -38,8 +38,8 @@ services:
 
   worker:
     build:
-      context: ./services/worker
-      dockerfile: Dockerfile
+      context: ./services
+      dockerfile: worker/Dockerfile
     profiles: [ "future" ]
     env_file:
       - .env
@@ -70,8 +70,8 @@ services:
 
   eval-runner:
     build:
-      context: ./services/worker
-      dockerfile: Dockerfile
+      context: ./services
+      dockerfile: worker/Dockerfile
     profiles: [ "evals" ]
     env_file:
       - .env
