@@ -76,14 +76,10 @@ services:
     env_file:
       - .env
     environment:
-      DATABASE_URL: postgresql://ops:ops_dev_password@postgres:5432/ops_agent
       LLM_PROVIDER: ${LLM_PROVIDER:-fake}
     volumes:
       - ./evals:/app/evals
-    command: [ "python", "-m", "worker.eval_runner", "--dataset", "/app/evals/dataset.jsonl", "--out", "/app/evals/latest-report.md" ]
-    depends_on:
-      postgres:
-        condition: service_healthy
+    command: [ "python", "-m", "worker.eval_runner", "--dataset", "/app/evals/dataset.jsonl", "--provider", "fake", "--out", "/app/evals/latest-report.md" ]
 
 volumes:
   pgdata:

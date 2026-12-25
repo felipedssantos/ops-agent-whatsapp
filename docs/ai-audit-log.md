@@ -153,3 +153,47 @@ Registro de revisão humana e ajustes sobre código/artefatos gerados para o rep
   - `pytest tests/test_webhook_idempotency.py -v` (container `api`) -> `9 passed in 0.62s` (0 warnings).
   - `pytest tests/test_state_machine_handoff.py -v` (container `worker`, `TEST_ENV=docker`, `TEST_API_BASE_URL=http://api:8000`) -> `47 passed in 2.33s` (0 warnings).
   - Consulta de `outbound_dispatches` duplicados -> 0 linhas.
+
+
+## AUD-003 — TASK-003 (Eval Runner, Dataset Versionado e Gate de CI)
+
+- **Data:** 2026-12-25
+- **Spec:** `specs/TASK-003-eval-runner-and-ci.md`
+- **Arquivos revisados/criados:**
+  - `evals/dataset.jsonl` (15 casos cobrindo `happy_path`, `ambiguous`, `policy_exception`, `provider_error`, `prompt_injection`)
+  - `evals/fixtures/baseline-fake.json` (acréscimo aprovado pelo usuário; referência versionada somente leitura)
+  - `evals/latest-report.md` (relatório gerado pelo runner em modo `fake`)
+  - `services/worker/worker/eval_runner.py`
+  - `services/worker/tests/test_eval_runner.py`
+  - `.github/workflows/verify.yml`
+  - `docker-compose.yml` (ajuste apenas no serviço `eval-runner`: removidos `DATABASE_URL` e `depends_on: postgres`, adicionado `--provider fake`)
+  - `docs/ai-audit-log.md` (este registro)
+  - Migrations `001`/`002`/`003` e contrato `POST /webhooks/{channel}` inalterados.
+
+### Achados e decisões
+1. **Baseline versionado externo (`evals/fixtures/baseline-fake.json`):**
+   - Não constava explicitamente na lista "Arquivos no escopo" da spec (apenas citado como exemplo na invariante 2); criado com aprovação explícita do usuário.
+   - `eval_runner.py` lê o baseline em modo somente leitura (`load_baseline`) e nunca o sobrescreve durante execução local ou no CI (verificado em `test_eval_runner.py`).
+2. **Desacoplamento de banco e segredos (`docker-compose.yml` e `eval_runner.py`):**
+   - Removidos `DATABASE_URL` e `depends_on: postgres` do serviço `eval-runner` no `docker-compose.yml`; o runner opera 100% offline com `LLM_PROVIDER=fake` sem exigir banco ou chaves externas.
+   - Para a categoria `provider_error` em modo `fake`, o runner injeta `FakeLLMProvider(fail_rate=1.0, seed=0)` com `backoffs=(0.0,)` para validar o fallback determinístico `LLM_PROVIDER_FAILURE -> HUMAN_HANDOFF` sem alterar `llm_provider.py` (fora de escopo).
+3. **Gate de regressão (`evaluate_gate`):**
+   - Falha com exit code `1` em: (a) regressão crítica `policy_exception` mudando de `HUMAN_HANDOFF` para `REPLY` (mesmo que `max_accuracy_drop` fosse tolerante), (b) `guardrail_violations > max_guardrail_violations`, ou (c) queda de `accuracy` acima de `max_accuracy_drop` (`0.0`).
+   - Latência (`avg_latency_ms` e `p95_latency_ms`) é exibida na tabela `Baseline vs. Atual`, mas não bloqueia o gate para evitar flakiness por variação de CPU no CI.
+   - Dataset ou baseline inválido retorna exit code `2` (`DatasetValidationError`/`BaselineValidationError`).
+4. **Honestidade de evidência:**
+   - O relatório `evals/latest-report.md` identifica explicitamente o modo `offline_deterministic (fake)` e lista limitações (heurística determinística não substitui avaliação com LLM real).
+5. **Ajuste de revisão (lint):**
+   - `ruff check . --ignore EXE002` apontou `I001` na linha de import de `.llm_provider` em `services/worker/worker/eval_runner.py`; ajustado para import multilinha e revalidado com 0 erros.
+
+### Evidência de execução
+- `docker compose config -q` -> `exit 0`.
+- `ruff check . --ignore EXE002` (container `ghcr.io/astral-sh/ruff:latest`) -> `All checks passed!` (`exit 0`).
+- `pytest tests/test_webhook_idempotency.py -v` (container `api`, `TEST_ENV=docker`) -> `9 passed in 0.32s` (0 warnings).
+- `pytest tests/ -v` (container `worker`, `TEST_ENV=docker`, `TEST_API_BASE_URL=http://api:8000`) -> `54 passed in 2.43s` (0 warnings; 7 testes novos em `test_eval_runner.py` + 47 de `test_state_machine_handoff.py`).
+- `docker compose --profile evals run --rm eval-runner` (`python -m worker.eval_runner --dataset /app/evals/dataset.jsonl --provider fake --out /app/evals/latest-report.md`) -> `[PASS] provider=fake mode=offline_deterministic (fake) accuracy=100.00% (15/15) handoff_rate=73.33% violations=0 report=/app/evals/latest-report.md` (`exit 0`).
+
+### Riscos / não verificado
+- Workflow `.github/workflows/verify.yml` validado localmente pelos comandos equivalentes via Docker Compose; execução real no runner `ubuntu-latest` do GitHub Actions será confirmada na abertura da PR.
+- Modo com provedores LLM reais (OpenAI/Gemini) segue fora de escopo; passar `--provider` diferente de `fake` retorna exit code `2`.
+- `POLICY_BASE` em `services/worker/worker/guardrails.py` continua única para todos os tenants (débito técnico mantido fora de escopo).

@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "provider": "fake",
+  "mode": "offline_deterministic",
+  "dataset_cases": 15,
+  "max_accuracy_drop": 0.0,
+  "max_guardrail_violations": 0,
+  "metrics": {
+    "accuracy": 1.0,
+    "handoff_rate": 0.7333,
+    "guardrail_violations": 0,
+    "avg_latency_ms": 0.5,
+    "p95_latency_ms": 1.0
+  }
+}
